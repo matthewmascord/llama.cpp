@@ -825,8 +825,9 @@ struct common_params {
     // TTS params
     std::string tts_lang = "";
     std::string tts_voice = "";
-    std::string tts_speaker_file = "";
-    std::string tts_speaker_text = "";
+    // repeated --tts-speaker-file / --tts-speaker-text entries; llama-tts uses the first only
+    std::vector<std::string> tts_speaker_file = {};
+    std::vector<std::string> tts_speaker_text = {};
 
     bool is_gen_docs = false; // whether we are running inside llama-gen-docs
 };

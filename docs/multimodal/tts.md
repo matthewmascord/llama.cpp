@@ -22,7 +22,7 @@ Supported models:
 - [VoxCPM2](#voxcpm2)
 - [Reverb-TTS](#reverb-tts)
 
-The sections below list the params supported by each model, with `llama-tts` examples. In `llama-server`, the same options are set with `--tts-lang` and `--tts-voice`, or per request (see the [`/tts` endpoint](../../tools/server/README.md#post-tts-generate-speech-audio-from-text)).
+The sections below list the params supported by each model, with `llama-tts` examples. In `llama-server`, the same options are set with `--tts-lang`, `--tts-voice`, `--tts-speaker-file` and `--tts-speaker-text`, or per request (see the [`/tts` endpoint](../../tools/server/README.md#post-tts-generate-speech-audio-from-text)). `llama-server` accepts `--tts-speaker-file` and `--tts-speaker-text` repeatedly: `name=path` / `name=text` binds a speaker and its transcript, selectable with the request's `voice` field; the first speaker file is the default.
 
 ## Qwen3-TTS
 

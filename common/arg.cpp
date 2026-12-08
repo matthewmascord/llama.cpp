@@ -851,7 +851,8 @@ static bool common_params_parse_ex(int argc, char ** argv, common_params_context
                 throw std::invalid_argument(string_format("error: invalid argument: %s", arg.c_str()));
             }
             if (!seen_args.insert(arg).second) {
-                const bool skip = (arg == "--spec-type");
+                // --tts-speaker-file/-text are documented as repeatable, not deprecated
+                const bool skip = (arg == "--spec-type" || arg == "--tts-speaker-file" || arg == "--tts-speaker-text");
 
                 if (!skip) {
                     LOG_WRN("DEPRECATED: argument '%s' specified multiple times, use comma-separated values instead (only last value will be used)\n", arg.c_str());
@@ -1248,7 +1249,8 @@ bool common_params_to_map(int argc, char ** argv, llama_example ex, std::map<com
             throw std::invalid_argument(string_format("error: invalid argument: %s", arg.c_str()));
         }
         if (!seen_args.insert(arg).second) {
-            const bool skip = (arg == "--spec-type");
+            // --tts-speaker-file/-text are documented as repeatable, not deprecated
+            const bool skip = (arg == "--spec-type" || arg == "--tts-speaker-file" || arg == "--tts-speaker-text");
 
             if (!skip) {
                 LOG_WRN("DEPRECATED: argument '%s' specified multiple times, use comma-separated values instead (only last value will be used)\n", arg.c_str());
@@ -4639,19 +4641,21 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
     ).set_examples({LLAMA_EXAMPLE_TTS, LLAMA_EXAMPLE_SERVER}));
     add_opt(common_arg(
         {"--tts-speaker-file"}, "FNAME",
-        "speaker file path for audio generation",
+        "speaker file path for audio generation\n"
+        "llama-server: repeat for multiple speakers; 'name=path' makes one selectable with the \"voice\" field, the first entry is the default",
         [](common_params & params, const std::string & value) {
-            params.tts_speaker_file = value;
+            params.tts_speaker_file.push_back(value);
         }
-    ).set_examples({LLAMA_EXAMPLE_TTS}));
+    ).set_examples({LLAMA_EXAMPLE_TTS, LLAMA_EXAMPLE_SERVER}));
     add_opt(common_arg(
         {"--tts-speaker-text"}, "TEXT",
         "transcript of --tts-speaker-file, for models that need it to clone the voice\n"
-        "see docs/multimodal/tts.md for per-model usage notes",
+        "see docs/multimodal/tts.md for per-model usage notes\n"
+        "llama-server: 'name=text' binds the transcript to that speaker, a bare entry is the default's",
         [](common_params & params, const std::string & value) {
-            params.tts_speaker_text = value;
+            params.tts_speaker_text.push_back(value);
         }
-    ).set_examples({LLAMA_EXAMPLE_TTS}));
+    ).set_examples({LLAMA_EXAMPLE_TTS, LLAMA_EXAMPLE_SERVER}));
 
     //
     // diffusion params

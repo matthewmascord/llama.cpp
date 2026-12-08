@@ -1119,6 +1119,16 @@ public:
     mtmd_helper_init_opt init_opt = mtmd_helper_init_opt_default();
     const llama_vocab * vocab = nullptr;
 
+    // baked-in speakers for /tts, from --tts-speaker-file / --tts-speaker-text
+    // raw bytes: a task cannot share a bitmap_ptr, so each request decodes its own copy
+    struct tts_speaker {
+        std::string name; // "" or the first entry: used when the request names no voice
+        std::vector<unsigned char> data;
+        std::string text; // transcript of data, bound by name from --tts-speaker-text
+    };
+    std::vector<tts_speaker> tts_speakers;
+    std::string tts_default_text; // --tts-speaker-text entry not bound to a speaker name
+
     // prompt of the "asr" chat template, for live ASR
     llama_tokens asr_prompt;
 
@@ -1269,6 +1279,9 @@ private:
 
         mtmd_free(mctx);
         mctx = nullptr;
+
+        tts_speakers.clear();
+        tts_default_text.clear();
     }
 
     void handle_sleeping_state(bool new_state) {
@@ -1544,6 +1557,56 @@ private:
         mtmd_cap = mtmd_helper_get_capabilities(model_tgt, mctx);
         // the helper only knows about the built-in video decoder
         mtmd_cap.video = mtmd_cap.video || (mtmd_cap.vision && init_opt.video_params.decoder != nullptr);
+
+        if (mtmd_cap.audio_gen) {
+            for (const auto & entry : params_base.tts_speaker_file) {
+                // 'name=path' makes the speaker selectable with the "voice" field, a bare path is only a default
+                std::string name, path = entry;
+                const size_t eq  = entry.find('=');
+                const size_t sep = entry.find_first_of("/\\");
+                if (eq != std::string::npos && (sep == std::string::npos || eq < sep)) {
+                    name = entry.substr(0, eq);
+                    path = entry.substr(eq + 1);
+                }
+                std::ifstream speaker_file(path, std::ios::binary);
+                if (!speaker_file) {
+                    SRV_ERR("failed to open TTS speaker file '%s'\n", path.c_str());
+                    return false;
+                }
+                tts_speaker spk;
+                spk.name = name;
+                spk.data.assign(std::istreambuf_iterator<char>(speaker_file), std::istreambuf_iterator<char>());
+                // decode once now, so a broken file fails at startup instead of at the first request
+                auto speaker_wrapper = mtmd_helper_bitmap_init_from_buf(mctx, spk.data.data(), spk.data.size(), false, init_opt);
+                if (!speaker_wrapper.bitmap) {
+                    SRV_ERR("failed to load TTS speaker file '%s'\n", path.c_str());
+                    return false;
+                }
+                SRV_INF("loaded TTS speaker '%s', '%s'\n", name.empty() ? "default" : name.c_str(), path.c_str());
+                tts_speakers.push_back(std::move(spk));
+            }
+            // a transcript whose prefix before '=' matches a speaker name binds to it, anything else is the default's
+            for (const auto & entry : params_base.tts_speaker_text) {
+                const size_t eq = entry.find('=');
+                bool bound = false;
+                if (eq != std::string::npos) {
+                    const std::string name = entry.substr(0, eq);
+                    for (auto & spk : tts_speakers) {
+                        if (spk.name == name) {
+                            spk.text = entry.substr(eq + 1);
+                            bound    = true;
+                            break;
+                        }
+                    }
+                    if (!bound) {
+                        SRV_WRN("--tts-speaker-text: no speaker named '%s'\n", name.c_str());
+                    }
+                }
+                if (!bound) {
+                    tts_default_text = entry;
+                }
+            }
+        }
 
         if (!llama_memory_can_shift(llama_get_memory(ctx_tgt))) {
             if (params_base.ctx_shift) {
@@ -5649,6 +5712,12 @@ server_context_meta server_context::get_meta() const {
         for (int32_t i = 0; i < mtmd_gen_audio_get_info(impl->mctx).n_voices; i++) {
             tts_voices.push_back(mtmd_gen_audio_voice_name(impl->mctx, i));
         }
+        // baked-in speakers are selectable with the "voice" field too
+        for (const auto & spk : impl->tts_speakers) {
+            if (!spk.name.empty()) {
+                tts_voices.push_back(spk.name);
+            }
+        }
     }
 
     return server_context_meta {
@@ -7530,16 +7599,31 @@ std::unique_ptr<server_res_generator> server_routes::handle_tts_impl(const serve
     // speaker_ref in the request overrides the default voice
     const bool has_speaker_ref   = req.files.count("speaker_ref") > 0 || !json_value(body, "speaker_ref_b64", std::string()).empty();
     const std::string voice      = json_value(body, "voice", has_speaker_ref ? std::string() : params.tts_voice);
+    // a baked-in speaker from --tts-speaker-file: by name, or the first entry when the request names no voice
+    const server_context_impl::tts_speaker * baked = nullptr;
+    if (!has_speaker_ref) {
+        if (!voice.empty()) {
+            for (const auto & spk : ctx_server.tts_speakers) {
+                if (spk.name == voice) {
+                    baked = &spk;
+                    break;
+                }
+            }
+        } else if (!ctx_server.tts_speakers.empty()) {
+            baked = &ctx_server.tts_speakers.front();
+        }
+    }
     // raw_prompt: the input goes to the model as is (e.g. phonemes), the "tts" chat template is skipped
     const bool raw_prompt        = json_value(body, "raw_prompt", false);
     const auto g2p = [this](const std::string & word) {
         char buf[512];
         return mtmd_gen_audio_g2p(ctx_server.mctx, word.c_str(), buf, sizeof(buf)) > 0 ? std::string(buf) : std::string();
     };
-    const std::string tts_prompt = raw_prompt ? std::string() : common_chat_get_tts_prompt(meta->chat_params.tmpls.get(), prompt, lang, voice, g2p);
+    // a baked-in speaker name is a routing key, not a model voice: the template must not see it
+    const std::string tts_prompt = raw_prompt ? std::string() : common_chat_get_tts_prompt(meta->chat_params.tmpls.get(), prompt, lang, baked ? std::string() : voice, g2p);
     // a model with predefined voices only speaks with one of them
     mtmd::bitmap_ptr voice_ref;
-    if (!voice.empty() && info.n_voices > 0) {
+    if (!voice.empty() && !baked && info.n_voices > 0) {
         voice_ref.reset(mtmd_gen_audio_get_voice(ctx_server.mctx, voice.c_str()));
         if (!voice_ref) {
             res->error(format_error_response("unknown voice \"" + voice + "\", see \"voices\" in GET /props", ERROR_TYPE_INVALID_REQUEST));
@@ -7548,7 +7632,12 @@ std::unique_ptr<server_res_generator> server_routes::handle_tts_impl(const serve
     }
     task.tts_inp.set_prompt(tts_prompt.empty() ? prompt : tts_prompt);
     task.tts_inp.set_lang(lang);
-    task.tts_inp.set_speaker_ref_text(json_value(body, "speaker_ref_text", std::string()));
+    // a request transcript wins; a baked-in speaker's bound --tts-speaker-text is its default, an uploaded reference has none
+    std::string ref_text = json_value(body, "speaker_ref_text", std::string());
+    if (ref_text.empty() && !has_speaker_ref) {
+        ref_text = baked ? baked->text : ctx_server.tts_default_text;
+    }
+    task.tts_inp.set_speaker_ref_text(std::move(ref_text));
     task.tts_inp.data.stream    = stream;
     task.tts_inp.data.out_type  = response_format == "pcm" || pcm16
         ? MTMD_HELPER_GEN_AUDIO_OUTTYPE_PCM
@@ -7606,12 +7695,25 @@ std::unique_ptr<server_res_generator> server_routes::handle_tts_impl(const serve
         task.tts_inp.set_speaker_ref(mtmd::bitmap_ptr(wrapper.bitmap));
     } else if (voice_ref) {
         task.tts_inp.set_speaker_ref(std::move(voice_ref));
+    } else if (baked) {
+        // baked-in --tts-speaker-file speaker, the request sent no speaker_ref
+        auto default_wrapper = mtmd_helper_bitmap_init_from_buf(ctx_server.mctx, baked->data.data(), baked->data.size(), false, ctx_server.init_opt);
+        if (!default_wrapper.bitmap) {
+            res->error(format_error_response("failed to decode the baked-in speaker reference", ERROR_TYPE_SERVER));
+            return res;
+        }
+        task.tts_inp.set_speaker_ref(mtmd::bitmap_ptr(default_wrapper.bitmap));
     } else if (info.n_voices > 0) {
         // without a voice prompt the model produces near silence: the first voice is the default
         const char * first = mtmd_gen_audio_voice_name(ctx_server.mctx, 0);
         SRV_WRN("no voice given, speaking with \"%s\"\n", first);
         task.tts_inp.set_speaker_ref(mtmd::bitmap_ptr(mtmd_gen_audio_get_voice(ctx_server.mctx, first)));
     } else {
+        if (!voice.empty()) {
+            // no baked-in speaker matched and the model has no predefined voices
+            res->error(format_error_response("unknown voice \"" + voice + "\", see \"voices\" in GET /props", ERROR_TYPE_INVALID_REQUEST));
+            return res;
+        }
         SRV_WRN("%s", "no speaker reference provided, the model may behave randomly\n");
     }
 

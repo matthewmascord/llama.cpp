@@ -105,9 +105,12 @@ int main(int argc, char ** argv) {
 
     mtmd::bitmap_ptr speaker_bitmap;
     if (!params.tts_speaker_file.empty()) {
-        auto wrapper = mtmd_helper_bitmap_init_from_file(mctx.get(), params.tts_speaker_file.c_str(), false, mtmd_helper_init_opt_default());
+        if (params.tts_speaker_file.size() > 1) {
+            LOG_WRN("llama-tts speaks with the first --tts-speaker-file only, the rest are ignored\n");
+        }
+        auto wrapper = mtmd_helper_bitmap_init_from_file(mctx.get(), params.tts_speaker_file[0].c_str(), false, mtmd_helper_init_opt_default());
         if (!wrapper.bitmap) {
-            LOG_ERR("failed to load speaker file %s\n", params.tts_speaker_file.c_str());
+            LOG_ERR("failed to load speaker file %s\n", params.tts_speaker_file[0].c_str());
             return 1;
         }
         speaker_bitmap.reset(wrapper.bitmap);
@@ -161,7 +164,7 @@ int main(int argc, char ** argv) {
     inp.prompt      = prompt.c_str();
     inp.prompt_len  = prompt.size();
     inp.speaker_ref = speaker_bitmap.get();
-    inp.speaker_ref_text = params.tts_speaker_text.empty() ? nullptr : params.tts_speaker_text.c_str();
+    inp.speaker_ref_text = params.tts_speaker_text.empty() ? nullptr : params.tts_speaker_text[0].c_str();
     inp.lang        = params.tts_lang.c_str();
     inp.top_k       = params.sampling.top_k;
     inp.top_p       = params.sampling.top_p;

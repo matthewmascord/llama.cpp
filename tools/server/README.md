@@ -933,6 +933,8 @@ Returns raw audio bytes (`audio/wav` by default) rather than JSON. For the list 
 
 Note: it's highly recommended to always provide a speaker reference voice; otherwise, the model's performance may be degraded.
 
+The startup flag `--tts-speaker-file` bakes in reference voices, used by every request that omits `speaker_ref`. Repeat it for several speakers: `name=path` makes one selectable with the request's `voice` field (shown in `GET /props` as `voices`), and the first entry is the default. `--tts-speaker-text` bakes in transcripts (`name=text` binds one to a speaker), which enables ICL cloning on models that support it. A request-level `speaker_ref` or `voice` overrides the defaults.
+
 *Examples:*
 
 ```shell
