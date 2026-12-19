@@ -491,8 +491,8 @@ struct mtmd_graph_qwen3tts_spkenc : mtmd_graph {
 };
 
 struct mtmd_graph_qwen3tts_gen : mtmd_graph {
-    mtmd_graph_qwen3tts_gen(mtmd_subcontext * ctx, const mtmd_image_f32 & img, mtmd_subctx_gen_process gen_process, int top_k, float top_p)
-        : mtmd_graph(ctx, img), gen_process(gen_process), top_k(top_k), top_p(top_p) {}
+    mtmd_graph_qwen3tts_gen(mtmd_subcontext * ctx, const mtmd_image_f32 & img, mtmd_subctx_gen_process gen_process, int top_k, float top_p, int n_wav_frames)
+        : mtmd_graph(ctx, img), gen_process(gen_process), top_k(top_k), top_p(top_p), n_wav_frames(n_wav_frames) {}
     ggml_cgraph * build() override;
 
     // MTMD_SUBCTX_GEN_PROCESS_TOKENIZE: reference clip -> codes and their talker input rows
@@ -514,6 +514,9 @@ struct mtmd_graph_qwen3tts_gen : mtmd_graph {
     // sampling params, fixed at graph-build time (GEN_CODE only)
     int   top_k;
     float top_p;
+
+    // frames decoded by the code2wav sub-graph, at most hparams.wav_tfm_swa
+    int n_wav_frames;
 
     //
     // code_gen: backbone hidden state + sampled code0 -> 16 RVQ codes

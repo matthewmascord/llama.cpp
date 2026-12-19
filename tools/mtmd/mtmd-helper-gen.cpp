@@ -348,6 +348,10 @@ public:
             }
             next_window_frames = window_frames - std::min(n_ref_frames, window_frames - 1);
         }
+        // streaming: a short first batch for a fast start, then growing ones (see flush_gen_wav)
+        if (stream) {
+            next_window_frames = first_stream_frames;
+        }
 
         // the prompt above holds the whole text stream up to tts_eos, so every generated
         // frame adds tts_pad on top of the codes embedding
@@ -547,7 +551,7 @@ private:
         }
         audio_pcm.insert(audio_pcm.end(), out.audio, out.audio + out.n_samples);
         codes_buf.clear();
-        next_window_frames = window_frames;
+        next_window_frames = stream ? std::min(2 * next_window_frames, window_frames) : window_frames;
         return true;
     }
 
@@ -565,8 +569,9 @@ private:
     llama_token tts_eos    = LLAMA_TOKEN_NULL;
     std::vector<float> tok_embd; // whole token embedding matrix, n_vocab * n_embd
 
-    // must match hparams.wav_tfm_swa hardcoded in mtmd-model.cpp
+    // largest batch, must match hparams.wav_tfm_swa hardcoded in mtmd-model.cpp
     size_t window_frames = 72;
+    size_t first_stream_frames = 4; // 320 ms
 
     // per-generation state, cleared by reset()
     llama_seq_id seq_id = 0;
